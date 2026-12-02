@@ -1,9 +1,11 @@
 {% extends "base.html" %}
 {% block title %}幼兒園履歷｜全台幼兒園與托嬰中心的公開紀錄{% endblock %}
-{% block description %}收錄全台 {{ counts.institutions }} 家幼兒園與托嬰中心的裁罰紀錄，含官方公告到期後已下架、本站仍保留的部分。{% endblock %}
+{#- 描述由 build.py 的 home_description() 產生：meta description 與結構化資料共用同一句，避免兩處各寫一份而走鐘。 #}
+{% block description %}{{ home_desc }}{% endblock %}
 {% block head %}
 <link rel="stylesheet" href="/assets/leaflet.css">
 <link rel="stylesheet" href="/assets/markercluster.css">
+<script type="application/ld+json">{{ jsonld|safe }}</script>
 {%- endblock %}
 
 {% block main %}

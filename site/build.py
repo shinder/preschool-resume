@@ -114,6 +114,60 @@ def jsonld_for(inst: dict, url: str) -> str:
     return jsonld_dump(data)
 
 
+SITE_NAME = "幼兒園履歷"
+
+
+def home_description(counts: dict) -> str:
+    """首頁的一句話描述。meta description、結構化資料與 llms.txt 共用。"""
+    return (f"收錄全台 {counts['institutions']} 家幼兒園與托嬰中心的裁罰紀錄，"
+            "含官方公告到期後已下架、本站仍保留的部分。")
+
+
+def home_jsonld(base_url: str, counts: dict, as_of: str, sources: list[dict]) -> str:
+    """首頁的結構化資料：這個網站是什麼（WebSite），以及它提供的資料集（Dataset）。
+
+    機構頁各自有 Preschool／ChildCare，首頁原本什麼都沒有，
+    搜尋引擎與 AI 只能從內文猜這個站在做什麼。
+    """
+    desc = home_description(counts)
+    return jsonld_dump({
+        "@context": "https://schema.org",
+        "@graph": [
+            {"@type": "WebSite", "@id": f"{base_url}/#website",
+             "name": SITE_NAME, "url": f"{base_url}/",
+             "description": desc, "inLanguage": "zh-Hant-TW"},
+            {"@type": "Dataset", "@id": f"{base_url}/#dataset",
+             "name": "全台幼兒園與托嬰中心裁罰紀錄",
+             "description": desc, "url": f"{base_url}/",
+             "inLanguage": "zh-Hant-TW", "dateModified": as_of,
+             "isAccessibleForFree": True,
+             "spatialCoverage": {"@type": "Country", "name": "臺灣"},
+             "isBasedOn": [s["url"] for s in sources if s.get("url")],
+             "includedInDataCatalog": {"@id": f"{base_url}/#website"}},
+        ],
+    })
+
+
+def llms_txt(base_url: str, counts: dict, as_of: str, city_cards: list[dict],
+             recent_years: int) -> str:
+    """llms.txt：給語言模型看的網站簡介與主要頁面（llms.txt 慣例，Markdown）。
+
+    只列首頁、關於頁與縣市頁；近萬個機構頁在 sitemap.xml 裡，不逐一列出。
+    """
+    lines = [f"# {SITE_NAME}", "",
+             f"> {home_description(counts)}",
+             f"> 資料更新日 {as_of}。內容以正體中文（台灣）撰寫。", "",
+             "## 主要頁面", "",
+             f"- [首頁]({base_url}/)：全台機構地圖，可依縣市瀏覽",
+             f"- [關於這個站]({base_url}{href('/about.html')})："
+             "資料來源、更新頻率、裁罰紀錄的收錄範圍，以及不公開自然人裁罰的理由",
+             f"- [網站地圖]({base_url}/sitemap.xml)：所有機構頁、縣市頁與鄉鎮市區頁的完整清單",
+             "", "## 依縣市瀏覽", ""]
+    lines += [f"- [{c['name']}]({base_url}{c['url']})：{c['total']} 家機構，"
+              f"其中 {c['penalized']} 家近 {recent_years} 年有裁罰紀錄" for c in city_cards]
+    return "\n".join(lines) + "\n"
+
+
 def breadcrumb_jsonld(items: list[tuple[str, str | None]], base_url: str) -> str:
     """麵包屑結構化資料。畫面上本來就有「全台／縣市／鄉鎮」導覽，補這段是為了
     讓搜尋結果顯示成路徑而非裸網址。末項是當前頁，依慣例不給 item。"""
@@ -358,7 +412,9 @@ def main(argv: list[str]) -> int:
 
     # ---------- 首頁、關於頁 ----------
     html = env.get_template("index.html").render(
-        counts=meta["counts"], cities=city_cards, canonical="/")
+        counts=meta["counts"], cities=city_cards, canonical="/",
+        home_desc=home_description(meta["counts"]),
+        jsonld=home_jsonld(base_url, meta["counts"], as_of, meta.get("sources", [])))
     write(out / "index.html", html)
     fps["/"] = fingerprint(html, as_of)
     html = env.get_template("about.html").render(
@@ -419,6 +475,11 @@ def main(argv: list[str]) -> int:
     write(out / "robots.txt",
           f"User-agent: *\nAllow: /\nSitemap: {base_url}/sitemap.xml\n")
     files += 2
+    if not noindex:
+        # 擋收錄的建置不產 llms.txt：一邊擋爬蟲、一邊又遞網站簡介，立場互相矛盾
+        write(out / "llms.txt", llms_txt(base_url, meta["counts"], as_of, city_cards,
+                                         env_recent_years))
+        files += 1
     if noindex:
         # HTML 有 meta noindex，但 sitemap 與 data/*.json 沒有；用 _headers 一次蓋全站
         write(out / "_headers", "/*\n  X-Robots-Tag: noindex, nofollow\n")

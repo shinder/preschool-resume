@@ -307,6 +307,50 @@ def main():
         finally:
             tpl.write_text(original, encoding="utf-8")
 
+    # 語言宣告、首頁結構化資料與 llms.txt（AI 搜尋的可讀性）
+    with tempfile.TemporaryDirectory() as tmp:
+        public, out = Path(tmp) / "public", Path(tmp) / "site"
+        public.mkdir()
+        for name, payload in PUBLIC.items():
+            (public / name).write_text(json.dumps(payload, ensure_ascii=False))
+
+        # 擋收錄的建置（預設）：不產 llms.txt
+        assert build.main(["--public", str(public), "--out", str(out)]) == 0
+        assert not (out / "llms.txt").exists(), "noindex 建置不該有 llms.txt"
+
+        # 開放收錄的建置
+        assert build.main(["--public", str(public), "--out", str(out), "--index",
+                           "--base-url", "https://example.workers.dev"]) == 0
+        home = (out / "index.html").read_text()
+        # 每一頁都標明是台灣的正體中文
+        for rel in ("index.html", "about.html", "404.html", "i/a.html", "city/臺北市.html"):
+            assert '<html lang="zh-Hant-TW">' in (out / rel).read_text(), f"{rel} 的 lang 不對"
+
+        # 首頁結構化資料：解析得了，且描述與 meta description 是同一句
+        import re as _re4
+        blocks = _re4.findall(r'<script type="application/ld\+json">(.*?)</script>', home, _re4.S)
+        assert len(blocks) == 1, "首頁應有一段 JSON-LD"
+        graph = {n["@type"]: n for n in json.loads(blocks[0])["@graph"]}
+        assert set(graph) == {"WebSite", "Dataset"}
+        desc = "收錄全台 3 家幼兒園與托嬰中心的裁罰紀錄，含官方公告到期後已下架、本站仍保留的部分。"
+        assert graph["WebSite"]["description"] == desc
+        assert f'<meta name="description" content="{desc}">' in home
+        assert graph["WebSite"]["url"] == "https://example.workers.dev/"
+        assert graph["Dataset"]["dateModified"] == "2026-08-09"
+        assert graph["Dataset"]["isBasedOn"] == ["https://example.gov.tw"]
+        assert graph["WebSite"]["inLanguage"] == "zh-Hant-TW"
+
+        # llms.txt：一級標題開頭、列出首頁／關於頁／每個縣市，連結不帶 .html
+        llms = (out / "llms.txt").read_text()
+        assert llms.startswith("# 幼兒園履歷\n"), llms[:40]
+        assert f"> {desc}" in llms
+        assert "](https://example.workers.dev/about)" in llms
+        assert "[臺北市](https://example.workers.dev/city/" in llms
+        assert "2 家機構，其中 1 家近 5 年有裁罰紀錄" in llms
+        assert ".html" not in llms
+        # 機構名稱不進 llms.txt（近萬筆，而且帶特殊字元的名稱不該原樣出現）
+        assert "<script>" not in llms and "乙幼兒園" not in llms
+
     # sitemap lastmod：內容沒變的頁沿用上次日期，變了才標新的資料更新日。
     # 全站每天都標今天，Google 會判定 lastmod 不可信而整欄忽略。
     with tempfile.TemporaryDirectory() as tmp:
